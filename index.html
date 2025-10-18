@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
+    <title>PDF Tables Extractor (multi)</title>
+    <style>
+        td {
+            white-space: pre;
+        }
+
+        .dropbox {
+            border: 2px dashed #0099ff;
+            padding: 20px;
+            text-align: center;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1 style="text-align:center;">📄 PDF Tables Extractor — Multi PDF Mode</h1>
+
+    <div class="dropbox" id="drop">
+        <p>📂 Drop multiple PDF files here or click below</p>
+        <label for="pdf-file" style="cursor:pointer; color:blue; text-decoration:underline;">Choose PDFs</label>
+        <input type="file" id="pdf-file" accept="application/pdf" multiple />
+        <br>
+        <label><input type="checkbox" name="merge-table" checked> Merge table</label>
+        <label><input type="checkbox" name="merge-table-remove-first-line" checked> Merge + remove first line</label>
+    </div>
+
+    <h2 class="json">
+        👉JSON Result
+        <button id="copy-json" style="margin-left:10px;">📋 Copy</button>
+    </h2>
+    <textarea id="json-result" style="width: 100%; height: 200px"></textarea>
+
+    <h2>
+        👉CSV Result (all combined)
+        <button id="copy-csv" style="margin-left:10px;">📋 Copy</button>
+    </h2>
+    <select id="csv-select"></select>
+    <textarea id="csv-result" style="width: 100%; height: 150px"></textarea>
+
+    <h2>👉 HTML Result</h2>
+    <div id="html-result"></div>
+
+    <!-- Load pdf.js + extractor -->
+    <script src="build/pdf.js"></script>
+    <script src="pdf-table-extractor.js"></script>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'build/pdf.worker.js';
+        pdfjsLib.cMapUrl = 'https://mozilla.github.io/pdf.js/web/cmaps/';
+        pdfjsLib.cMapPacked = true;
+
+        const $json = $('#json-result');
+        const $csv = $('#csv-result');
+        const $html = $('#html-result');
+
+        const array_to_csv = (tables) => {
+            return tables.map(rows => rows.map(v => {
+                if (v == null) return "";
+                v = v.toString();
+                if (v.includes('"')) v = v.replace(/"/g, '""');
+                if (v.includes(",") || v.includes("\n")) v = `"${v}"`;
+                return v;
+            }).join(',')).join("\n");
+        };
+
+        async function parse_one_pdf(arrayBuffer, filename) {
+            const loadingTask = pdfjsLib.getDocument(arrayBuffer);
+            const pdf = await loadingTask.promise;
+            const result = await pdf_table_extractor(pdf);
+
+            // Thêm tên file vào object kết quả
+            result.filename = filename;
+            return result;
+        }
+
+        async function handleMultiple(files) {
+            $json.text("Đang đọc " + files.length + " file PDF...");
+            let allResults = [];
+            let allTables = [];
+            $html.empty();
+
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                $json.text(`Đang xử lý (${i + 1}/${files.length}): ${file.name}`);
+                const arrayBuffer = await file.arrayBuffer();
+                const result = await parse_one_pdf(arrayBuffer, file.name);
+                allResults.push(result);
+
+                // Hiển thị HTML từng file
+                $html.append(`<h3>📘 File: ${file.name}</h3>`);
+
+                for (const page_tables of result.pageTables) {
+                    if (!$('input[name="merge-table"]').is(':checked') &&
+                        !$('input[name="merge-table-remove-first-line"]').is(':checked')) {
+                        $html.append($('<h4></h4>').text('Page ' + page_tables.page));
+                    }
+
+                    if ($('input[name="merge-table-remove-first-line"]').is(':checked') && page_tables.page > 1) {
+                        allTables = allTables.concat(page_tables.tables.slice(1));
+                    } else {
+                        allTables = allTables.concat(page_tables.tables);
+                    }
+
+                    const table_dom = $('<table border="1" cellspacing="0" cellpadding="2"></table>').css("margin-bottom", "10px");
+                    for (let r = 0; r < page_tables.tables.length; r++) {
+                        if ($('input[name="merge-table-remove-first-line"]').is(':checked')
+                            && page_tables.page !== 1 && r === 0) continue;
+
+                        const tr = $('<tr></tr>');
+                        for (let c = 0; c < page_tables.tables[r].length; c++) {
+                            tr.append($('<td></td>').text(page_tables.tables[r][c]));
+                        }
+                        table_dom.append(tr);
+                    }
+                    $html.append(table_dom);
+                }
+            }
+
+            $json.text(JSON.stringify(allResults, null, 2));
+            $csv.text(array_to_csv(allTables));
+        }
+
+        // Drag-drop
+        const drop = document.getElementById('drop');
+        drop.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+        drop.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const files = e.dataTransfer.files;
+            handleMultiple(files);
+        });
+
+        // File input
+        document.getElementById('pdf-file').addEventListener('change', (e) => {
+            handleMultiple(e.target.files);
+        });
+
+        $('#copy-json').on('click', function () {
+            const text = $('#json-result').val() || $('#json-result').text();
+            if (text.trim() === '') return alert('Không có dữ liệu để copy!');
+            navigator.clipboard.writeText(text)
+                .then(() => alert('✅ JSON copied to clipboard!'))
+                .catch(err => alert('❌ Copy failed: ' + err));
+        });
+
+        // Copy CSV
+        $('#copy-csv').on('click', function () {
+            const text = $('#csv-result').val();
+            if (text.trim() === '') return alert('Không có dữ liệu để copy!');
+            navigator.clipboard.writeText(text)
+                .then(() => alert('✅ CSV copied to clipboard!'))
+                .catch(err => alert('❌ Copy failed: ' + err));
+        });
+    </script>
+</body>
+
+</html>
